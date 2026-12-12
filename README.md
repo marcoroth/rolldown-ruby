@@ -25,7 +25,7 @@ Everything here is Rolldown doing the work. For what the options mean and what i
 bundle add rolldown
 ```
 
-Anywhere a precompiled gem is not published, the gem builds from source and needs the [Rust toolchain](https://rustup.rs) at 1.96 or newer.
+Anywhere a precompiled gem is not published, the gem builds from source and needs the [Rust toolchain](https://rustup.rs) at 1.98 or newer.
 
 ### Versioning
 
