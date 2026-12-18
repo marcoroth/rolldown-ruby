@@ -99,14 +99,30 @@ begin
         }
 
         cross_env["CARGO_TARGET_#{target_env.upcase}_RUSTFLAGS"] = "-C target-feature=-crt-static" if platform.include?("musl")
+        cross_env["MACOSX_DEPLOYMENT_TARGET"] = "11.0" if platform == "arm64-darwin"
 
         exports = cross_env.map { |name, value| "export #{name}=#{Shellwords.escape(value)}" }.join(" && ")
+
+        # The unversioned osxcross tools (e.g. aarch64-apple-darwin-clang) are scripts without
+        # a shebang, so cc-rs fails to run them with "Exec format error". Put copies with one first in PATH.
+        osxcross_shims = if platform.include?("darwin")
+                           'mkdir -p "$HOME/osxcross-shims" && ' \
+                             "for tool in /opt/osxcross/target/bin/*-apple-darwin-*; do " \
+                             'grep -Iq . "$tool" || continue; [ "$(head -c 2 "$tool")" = "#!" ] && continue; ' \
+                             '{ echo "#!/bin/sh"; cat "$tool"; } > "$HOME/osxcross-shims/${tool##*/}" && ' \
+                             'chmod +x "$HOME/osxcross-shims/${tool##*/}"; ' \
+                             "done && " \
+                             'export PATH="$HOME/osxcross-shims:$PATH" && '
+                         else
+                           ""
+                         end
 
         RakeCompilerDock.sh(
           "(command -v rustup >/dev/null 2>&1 || " \
           "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path) && " \
           "export PATH=\"$HOME/.cargo/bin:$PATH\" && " \
           "rustup target add #{rust_target} && " \
+          "#{osxcross_shims}" \
           "#{exports} && " \
           "(cd rust && cargo build --release --locked --target #{rust_target}) && " \
           "rake native:#{platform} gem RUBY_CC_VERSION='#{ENV.fetch("RUBY_CC_VERSION", nil)}'",
