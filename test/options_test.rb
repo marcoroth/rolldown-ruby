@@ -54,7 +54,7 @@ module Rolldown
     test "adds a banner and a footer" do
       result = Rolldown.build(input: GREETING, output: { banner: "/* top */", footer: "/* bottom */" })
 
-      expected = <<~JS.chomp
+      expected = <<~JS
         /* top */
         // test/fixtures/greeting.js
         function greet(name) {
