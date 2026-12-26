@@ -12,7 +12,7 @@ Gem::Specification.new do |spec|
   spec.description = "Ruby bindings for Rolldown, the Rust bundler behind Vite."
   spec.homepage = "https://github.com/marcoroth/rolldown-ruby"
   spec.licenses = ["MIT"]
-  spec.required_ruby_version = ">= 3.2.0"
+  spec.required_ruby_version = ">= 3.3.0"
   spec.require_paths = ["lib"]
 
   spec.metadata["homepage_uri"] = spec.homepage
