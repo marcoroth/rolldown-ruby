@@ -60,8 +60,56 @@ jobs:
             bundle exec rake gem:${{ matrix.target }}
           fi
 
+      - name: Set up QEMU
+        if: startsWith(matrix.target, 'aarch64-linux') || startsWith(matrix.target, 'arm-linux')
+        uses: docker/setup-qemu-action@v4
+
+      - name: Install and load gem
+        if: contains(matrix.target, 'linux')
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          case "$TARGET" in
+            aarch64-*) platform=linux/arm64 ;;
+            arm-*) platform=linux/arm/v7 ;;
+            x86_64-*) platform=linux/amd64 ;;
+          esac
+
+          case "$TARGET" in
+            *-musl) variant=alpine ;;
+            *-gnu) variant=slim-bookworm ;;
+          esac
+
+          for ruby in 3.3 3.4 4.0 4.1; do
+            image="ruby:$ruby-$variant"
+
+            if ! docker pull --quiet --platform "$platform" "$image"; then
+              echo "::warning::$image is not available, using ruby:$ruby-rc-$variant instead"
+              image="ruby:$ruby-rc-$variant"
+              docker pull --quiet --platform "$platform" "$image"
+            fi
+
+            docker run --rm --platform "$platform" -e TARGET \
+              -v "$PWD/pkg:/pkg:ro" -v "$PWD/test/smoke.rb:/smoke.rb:ro" "$image" \
+              sh -ec 'gem install --local /pkg/rolldown-*-"$TARGET".gem; ruby /smoke.rb'
+          done
+
+      - name: Report required glibc version
+        if: endsWith(matrix.target, 'linux-gnu')
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p tmp/glibc
+          tar -xOf pkg/rolldown-*-"$TARGET".gem data.tar.gz | tar -xz -C tmp/glibc
+
+          for library in tmp/glibc/lib/rolldown/*/rolldown.so; do
+            version=$(readelf -V -W "$library" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1)
+            echo "$TARGET ${library#tmp/glibc/} needs $version" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
       - name: Upload gem artifacts
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || contains(matrix.target, 'darwin')
         uses: actions/upload-artifact@v7
         with:
           name: gem-${{ matrix.target }}
@@ -69,10 +117,48 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  load-darwin:
+    name: Load ${{ matrix.target }} gem on Ruby ${{ matrix.ruby }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [arm64-darwin, x86_64-darwin]
+        ruby: ["3.3", "3.4", "4.0", "4.1"]
+        include:
+          - target: arm64-darwin
+            runner: macos-15
+          - target: x86_64-darwin
+            runner: macos-15-intel
+
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+
+      - name: Download gem
+        uses: actions/download-artifact@v8
+        with:
+          name: gem-${{ matrix.target }}
+          path: pkg/
+
+      - name: Install and load gem
+        run: |
+          gem install --local pkg/rolldown-*-${{ matrix.target }}.gem
+          ruby test/smoke.rb
+
   push:
     name: Push gems with trusted publishing
     if: github.event_name == 'release' && github.repository_owner == 'marcoroth'
-    needs: build
+    needs: [build, load-darwin]
     timeout-minutes: 10
     runs-on: ubuntu-latest
     permissions:
