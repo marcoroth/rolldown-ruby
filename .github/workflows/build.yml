@@ -81,6 +81,9 @@ jobs:
       fail-fast: false
       matrix:
         ruby:
+          - "3.3"
+          - "3.4"
+          - "4.0"
           - "4.1"
 
     steps:
