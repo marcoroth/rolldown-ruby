@@ -5,7 +5,7 @@ require "rake/testtask"
 
 begin
   require "rake/extensiontask"
-  require "rb_sys"
+  require "shellwords"
 
   PLATFORMS = [
     "aarch64-linux-gnu",
@@ -17,17 +17,6 @@ begin
     "x86_64-linux-gnu",
     "x86_64-linux-musl"
   ].freeze
-
-  RB_SYS_PLATFORM_MAP = {
-    "aarch64-linux-gnu" => "aarch64-linux",
-    "aarch64-linux-musl" => "aarch64-linux-musl",
-    "arm-linux-gnu" => "arm-linux",
-    "arm-linux-musl" => "arm-linux-musl",
-    "arm64-darwin" => "arm64-darwin",
-    "x86_64-darwin" => "x86_64-darwin",
-    "x86_64-linux-gnu" => "x86_64-linux",
-    "x86_64-linux-musl" => "x86_64-linux-musl",
-  }.freeze
 
   RUST_TARGETS = {
     "aarch64-linux-gnu" => "aarch64-unknown-linux-gnu",
@@ -41,6 +30,21 @@ begin
     "x86-linux-gnu" => "i686-unknown-linux-gnu",
     "x86-linux-musl" => "i686-unknown-linux-musl",
   }.freeze
+
+  CROSS_TOOLCHAINS = {
+    "aarch64-linux-gnu" => "aarch64-linux-gnu",
+    "aarch64-linux-musl" => "aarch64-linux-musl",
+    "arm-linux-gnu" => "arm-linux-gnueabihf",
+    "arm-linux-musl" => "arm-linux-musleabihf",
+    "arm64-darwin" => "aarch64-apple-darwin",
+    "x86_64-darwin" => "x86_64-apple-darwin",
+    "x86_64-linux-gnu" => "x86_64-linux-gnu",
+    "x86_64-linux-musl" => "x86_64-unknown-linux-musl",
+    "x86-linux-gnu" => "i686-linux-gnu",
+    "x86-linux-musl" => "i686-unknown-linux-musl",
+  }.freeze
+
+  RCD_NATIVE_RUBY = "4.1.0"
 
   Rake::ExtensionTask.new do |ext|
     ext.name = "rolldown"
@@ -81,25 +85,34 @@ begin
 
       desc "Build the native gem for #{platform}"
       task platform => "prepare" do
-        rb_sys_platform = RB_SYS_PLATFORM_MAP.fetch(platform)
         rust_target = RUST_TARGETS.fetch(platform)
+        toolchain = CROSS_TOOLCHAINS.fetch(platform)
+        target_env = rust_target.tr("-", "_")
+        cc, cxx = platform.include?("darwin") ? ["#{toolchain}-clang", "#{toolchain}-clang++"] : ["#{toolchain}-gcc", "#{toolchain}-g++"]
 
-        linker_env = case rust_target
-                     when /aarch64.*linux.*gnu/ then "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc"
-                     when /aarch64.*linux.*musl/ then "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-musl-gcc"
-                     when /armv7.*gnueabihf/ then "CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc"
-                     when /armv7.*musleabihf/ then "CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=arm-linux-musleabihf-gcc"
-                     else ""
-                     end
+        cross_env = {
+          "CC_#{target_env}" => cc,
+          "CXX_#{target_env}" => cxx,
+          "AR_#{target_env}" => "#{toolchain}-ar",
+          "CARGO_TARGET_#{target_env.upcase}_LINKER" => cc,
+          "RCD_PLATFORM" => platform,
+        }
+
+        cross_env["CARGO_TARGET_#{target_env.upcase}_RUSTFLAGS"] = "-C target-feature=-crt-static" if platform.include?("musl")
+        cross_env["MACOSX_DEPLOYMENT_TARGET"] = "11.0" if platform == "arm64-darwin"
+
+        exports = cross_env.map { |name, value| "export #{name}=#{Shellwords.escape(value)}" }.join(" && ")
 
         RakeCompilerDock.sh(
-          "rustup target add #{rust_target} 2>/dev/null; " \
-          "export #{linker_env}; " \
-          "cd rust && cargo build --release --locked --target #{rust_target} && cd .. && " \
-          "export RCD_PLATFORM=#{platform} && " \
-          "bundle --local && rake native:#{platform} gem RUBY_CC_VERSION='#{ENV.fetch("RUBY_CC_VERSION", nil)}'",
+          "(command -v rustup >/dev/null 2>&1 || " \
+          "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path) && " \
+          "export PATH=\"$HOME/.cargo/bin:$PATH\" && " \
+          "rustup target add #{rust_target} && " \
+          "#{exports} && " \
+          "(cd rust && cargo build --release --locked --target #{rust_target}) && " \
+          "rake native:#{platform} gem RUBY_CC_VERSION='#{ENV.fetch("RUBY_CC_VERSION", nil)}'",
           platform: platform,
-          image: "rbsys/#{rb_sys_platform}:#{RbSys::VERSION}"
+          ruby: RCD_NATIVE_RUBY
         )
       end
     end
