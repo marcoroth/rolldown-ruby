@@ -68,6 +68,16 @@ static VALUE unwrap(struct RolldownResult result) {
   return value;
 }
 
+/*
+ * Returns a frozen copy-on-write view of the string, so that nobody can change its bytes while native
+ * code reads them without the GVL.
+ */
+static VALUE frozen_input(VALUE value) {
+  StringValue(value);
+
+  return rb_str_new_frozen(value);
+}
+
 static void *without_gvl(void *data) {
   struct call_arguments *arguments = (struct call_arguments *) data;
 
@@ -79,10 +89,14 @@ static void *without_gvl(void *data) {
 static VALUE call(rolldown_function function, VALUE options) {
   struct call_arguments arguments;
 
+  options = frozen_input(options);
+
   arguments.function = function;
   arguments.options = StringValueCStr(options);
 
   rb_thread_call_without_gvl(without_gvl, &arguments, NULL, NULL);
+
+  RB_GC_GUARD(options);
 
   return unwrap(arguments.result);
 }
